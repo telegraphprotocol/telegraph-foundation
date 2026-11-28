@@ -1,118 +1,34 @@
 # Telegraph Foundation Model
 
-The shared Foundation Model every Telegraph validator loads once. An Evaluator adapter (the
-scoring model of a judgment or hybrid intent) is a small LoRA delta package scored on top of
-it, so every validator, executor and adapter author must use exactly these files.
+Telegraph's current scoring foundation is **MiniCheck-DeBERTa-v3-Large**, with `lora-v2` safetensors adapters executed on a shared WASM foundation. Updated 28 November 2026 from read-only Beta3 and optimized-artifact inspections.
 
-The files are published as assets of a GitHub Release, one release per foundation version.
-This repository holds only this README.
+- [Current model inventory](MODEL-INVENTORY.md): deployed foundation, tokenizer, engine, GENERIC adapter and separate model roles.
+- [Optimized foundation handoff](OPTIMIZED-HANDOFF.md): Memory64 candidate, context variants, all sixteen 512-token adapter SHA-256 hashes and benchmark evidence.
+- [Historical ModernBERT release](historical-modernbert.md): archived identity and instructions, incompatible with the current model.
 
-## Current release: `modernbert-base-lora16-v1`
+## Deployed and candidate foundations
 
-Release: <https://github.com/telegraphprotocol/telegraph-foundation/releases/tag/modernbert-base-lora16-v1>
+| Stack | Context | Foundation manifest SHA-256 |
+|---|---|---|
+| Beta3 deployed | 512 | `675c4647469e021e184631ad5bf2b68ca518fcdc192100eee439a420a757300c` |
+| Optimized candidate | 512 | `17d1308a452dc5108cf51ac03f8c07c02edb5e1794269bf82c71b0547d77c1c5` |
+| Optimized candidate | 2048 | `464ea7502d890795aed7bcfb7c934b6f13a62a7aa05b2df481c13ac78e1954b3` |
+| Optimized candidate | 5120 | `759afa69e060acc420c65f2ce96e9fc94573cb1d52253acaefdea8068774e2af` |
 
-| File | Size | sha256 | Who needs it |
-|---|---|---|---|
-| `foundation_lora_fp32.onnx` | 599,117,769 B | `0a49b325304bb4cf292e683929689d0457966be264f60bfc94d0072b614bf8e6` | validators, executor operators |
-| `foundation_engine.wasm` | 2,686,528 B | `77643d6e1176ab8744801cef93ccb844d0136ed32b8daa865d541f37d13292de` | validators, executor operators |
-| `foundation.json` | 1,369 B | `f7de64b999acd3f735118fbe5999abf251fdf188f9797e3a4e36c54ee9e4dbbe` | adapter authors, executor operators |
-| `tokenizer.json` | 3,583,486 B | `67bc76f8b9386efba1a761c1c8e5ad439fd0eaf1c2826e9dd1a205c7af4dc456` | validators |
-| `SHA256SUMS` | | | everyone |
+A foundation identity is SHA-256 of the **manifest bytes**, not the graph alone. The `tg-foundation-v3` manifest pins the separate ONNX graph, external weights, tokenizer and base revision. Adapters must match that exact manifest and tokenizer. Registration's historical `wasm_hash` field uses Ethereum **Keccak-256 of the safetensors artifact**.
 
-Adapter authors only need `foundation.json` (the foundation hash, version, tokenizer hash and
-LoRA layout) to export and check a package. The ONNX and the engine are needed to score a
-package locally and to run a runnable-URL executor.
+## Publication status
 
-## Download
-
-```bash
-TAG=modernbert-base-lora16-v1
-BASE=https://github.com/telegraphprotocol/telegraph-foundation/releases/download/$TAG
-mkdir -p foundation && cd foundation
-for f in foundation_lora_fp32.onnx foundation_engine.wasm foundation.json tokenizer.json SHA256SUMS; do
-  curl -fL --retry 3 -O "$BASE/$f"
-done
-```
-
-Adapter authors can fetch just the small file:
-
-```bash
-curl -fL -o foundation/foundation.json \
-  https://github.com/telegraphprotocol/telegraph-foundation/releases/download/modernbert-base-lora16-v1/foundation.json
-```
-
-## Verify
-
-Always check the hashes before use. A node refuses to start on a mismatch, and a package
-built against a different `foundation.json` is rejected (`foundation_mismatch`).
-
-```bash
-sha256sum -c SHA256SUMS          # Linux
-shasum -a 256 -c SHA256SUMS      # macOS
-```
-
-PowerShell:
-
-```powershell
-Get-Content SHA256SUMS | ForEach-Object {
-  $h, $f = $_ -split '\s+', 2
-  if ((Get-FileHash $f -Algorithm SHA256).Hash.ToLower() -ne $h) { throw "MISMATCH: $f" } else { "OK: $f" }
-}
-```
-
-## Validator configuration
-
-```bash
-FOUNDATION_MODEL_PATH=/path/to/foundation/foundation_lora_fp32.onnx
-FOUNDATION_MODEL_HASH=0a49b325304bb4cf292e683929689d0457966be264f60bfc94d0072b614bf8e6
-FOUNDATION_MODEL_VERSION=modernbert-base-lora16-v1
-FOUNDATION_ENGINE_WASM_PATH=/path/to/foundation/foundation_engine.wasm
-FOUNDATION_ENGINE_WASM_HASH=77643d6e1176ab8744801cef93ccb844d0136ed32b8daa865d541f37d13292de
-TOKENIZER_JSON=/path/to/foundation/tokenizer.json
-```
-
-- Every validator must run the same `FOUNDATION_MODEL_HASH` and engine hash: scores are
-  compared bit for bit across validators and executors.
-- Both files are hashed before anything loads; a mismatch refuses to start.
-- Each foundation worker holds a full copy of the graph: plan about 1.8 GB of RAM per worker.
-  `FOUNDATION_POOL_SIZE` sets the number of workers (default: from CPUs and memory, 1 to 8).
-- Apply the node's database migrations for the shared foundation before starting the new
-  binary.
-- On startup the node logs `Foundation Model loaded once …` with the hash and version.
-
-A restart with a different hash or version is a Foundation Model update: adapters built for the
-old foundation stop serving and adapters built for the new one are revalidated.
-
-Full guide: [Upgrading to the Shared Foundation Model](https://docs.telegraphprotocol.com/docs/scoring/upgrade-shared-foundation).
-
-## Executor operators
-
-A runnable-URL executor must score packages on these exact files and echo `foundation_hash`
-`0a49b325…f8e6` in every reply. The reference executor is `cmd/adapterexec` in the adapter
-kit, [telegraph-wasm-baseline](https://github.com/telegraphprotocol/telegraph-wasm-baseline).
-A different runtime (for example native ONNX Runtime) gives close but not identical bits and
-is rejected.
+At inspection, the only GitHub Release was `modernbert-base-lora16-v1`. It is historical; its downloadable files are not the current MiniCheck stack. This update publishes documentation and inventories only. It does not upload MiniCheck binary assets, create a new release, or deploy to Beta3. Obtain the approved matching artifact set from the operators until a MiniCheck release is published; do not substitute the old release or recreate files and assume identical hashes.
 
 ## Compatibility
 
-| | |
-|---|---|
-| Base model | [`answerdotai/ModernBERT-base`](https://huggingface.co/answerdotai/ModernBERT-base) @ `8949b909ec900327062f0ebf497f51aef5e6f0c8`, weights unchanged, float32 |
-| Graph | ONNX opset 17; 22 layers, hidden size 768. LoRA `A`/`B` for `attn.Wqkv`, `attn.Wo`, `mlp.Wi`, `mlp.Wo` in every layer, `lora.scale`, `head.weight` and `head.bias` are graph inputs |
-| Adapter packages | safetensors, `format_version` `1`, `abi` `lora-v1`, `foundation_hash` equal to this release, rank 1 to 16, `max_tokens` up to 512 |
-| Engine | WASI reactor (`telegraph_abi() = 2`) built from the kit's `float_runtime/engine` with `build_engine.sh` (oxionnx 0.1.7) |
-| Tokenizer | ModernBERT-base `tokenizer.json`, the hash pinned in the node; at most 512 tokens |
-| Node | Telegraph nodes with shared Foundation Model support. Full-model `.wasm` adapters are not accepted (`legacy_full_model`) |
-| Tools | [telegraph-wasm-baseline](https://github.com/telegraphprotocol/telegraph-wasm-baseline): `export_adapter.py`, `adapterbuild lora`, `adapterexec` |
+The base is `lytang/MiniCheck-DeBERTa-v3-Large` at revision `2f2d01a54fa022a7ffadb76260e1ea8bc88c82bb`, with 24 layers, hidden size 1024, two-class head and score `logit[1] - logit[0]`. Plain LoRA rank 1–16 supports `attn.query`, `attn.key`, `attn.value`, and `attn.out`. Package metadata uses `format_version="2"` and `abi="lora-v2"`; tensors are F32.
 
-Built with the kit's `export_foundation.py` (torch 2.12.0, transformers 4.56.0, onnx 1.23.2).
-Re-exporting, even from the same base model, can change the bytes and therefore the hash:
-always deploy the released files, never a local export.
+One shared weight set serves scoring lanes. `FOUNDATION_POOL_SIZE` and `FOUNDATION_INTERRUPT` are retired. Use `FOUNDATION_LANES` and the memory setting supported by the exact binary/engine pair. Memory64 needs its compatible node and engine; changing a memory flag alone is insufficient.
 
-`foundation.json` records the export check: the split graph matches the base model with the
-adapter merged in PyTorch within 2.0e-5 on inputs of 2 to 64 tokens.
+For export and qualification, see [Train an Evaluator Adapter](https://docs.telegraphprotocol.com/docs/scoring/train-a-scoring-adapter). The current exporter is `tools/minicheck/export_adapter.py` in the node source. Confirm a public runner/exporter supports MiniCheck before relying on the historical adapter kit.
 
-## License
+## Licensing
 
-The weights and `tokenizer.json` are `answerdotai/ModernBERT-base`'s, unchanged, under its
-Apache-2.0 licence.
+This documentation update does not republish model weights. The old release's ModernBERT Apache-2.0 statement applies to those historical assets; consult the MiniCheck model's upstream license and terms before redistributing its artifacts.
