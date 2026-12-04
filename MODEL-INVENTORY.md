@@ -35,3 +35,7 @@ The foundation identity is SHA-256 of `foundation.json`: `675c4647469e021e184631
 The engine SHA-256 is `7927d9c857e575ac21b3f2a7b6d5b2fa0d1af8f2c8dd68ef75078ff56ef9a5e8`. The tokenizer SHA-256 is `8bfb874b90f3b3ea9481289bf351eef77462f0935f526ea107f53789708cc5d4`.
 
 These hashes establish compatibility, not model quality. Registration uses Ethereum **Keccak-256 of your final adapter file**, which the kit prints. Passing local checks does not replace the network's hidden qualification and competition.
+
+## Fine-tuned foundation (`foundation/`)
+
+The [`foundation/`](foundation/) folder holds fine-tuned weights for the same base model and graph, plus `head.safetensors`. Its identity is SHA-256 of its `foundation.json`: `ec915083f2861de46875bfafee1a9c93070d81d71a91cb22689a4adb4705b726`. The engine (`7927d9c8...`) and tokenizer (`8bfb874b...`) hashes are the same as above. Adapters built against the release identity (`675c4647...`) are not compatible with it. File list, hashes and node settings: [`foundation/README.md`](foundation/README.md).

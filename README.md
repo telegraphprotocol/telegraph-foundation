@@ -33,6 +33,10 @@ Only inputs up to **512 tokens** are supported. Use the exact released artifacts
 
 [Model inventory and required identities](MODEL-INVENTORY.md) · [Train an Evaluator Adapter](https://docs.telegraphprotocol.com/docs/scoring/train-a-scoring-adapter)
 
+## Fine-tuned foundation for the Telegraph node
+
+[`foundation/`](foundation/) holds a **fine-tuned** variant of the same model (manifest hash `ec915083f2861de46875bfafee1a9c93070d81d71a91cb22689a4adb4705b726`) with a head file, used by the node to score with the reference. It is a different identity from the release above: adapters built for the release are not compatible with it, and the release files are unchanged. See [`foundation/README.md`](foundation/README.md).
+
 ## License and attribution
 
 The release includes `THIRD_PARTY_NOTICES.md` with the pinned MiniCheck model attribution and upstream license references. The former ModernBERT release is retained in release history and is not compatible with current adapters.
