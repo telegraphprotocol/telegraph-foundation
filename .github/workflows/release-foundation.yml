@@ -1,0 +1,84 @@
+name: release-foundation
+
+# Creates the GitHub release for the fine-tuned foundation in foundation/ from this repo's own files.
+# Run it by hand: Actions tab, "release-foundation", "Run workflow". No personal token is involved:
+# it uses the short-lived token GitHub gives this run.
+#
+# By default the release is a DRAFT. Look at it on the Releases page, then press Publish.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "New release tag (must not exist yet)"
+        required: true
+        default: "minicheck-deberta-v3-large-512-ft-v1"
+      publish:
+        description: "Publish at once? Leave unticked to create a draft to review first"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      FOUNDATION_IDENTITY: ec915083f2861de46875bfafee1a9c93070d81d71a91cb22689a4adb4705b726
+      WEIGHTS_BYTES: "1740247040"
+      FILES: "foundation.json foundation.onnx foundation.onnx.data foundation_engine.wasm head.safetensors tokenizer.json SHA256SUMS THIRD_PARTY_NOTICES.md"
+    steps:
+      - name: Check out the files, including the weights stored with Git LFS
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Verify the files before anything is published
+        working-directory: foundation
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          test "$(sha256sum foundation.json | cut -d' ' -f1)" = "$FOUNDATION_IDENTITY"
+          test "$(stat -c %s foundation.onnx.data)" = "$WEIGHTS_BYTES"
+          for f in $FILES; do test -s "$f"; done
+          echo "All files present and verified."
+
+      - name: Create the release
+        working-directory: foundation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "the tag may only hold letters, digits, dots, dashes, underscores"; exit 1; }
+          flags=(--latest=false)
+          if [ "$PUBLISH" != "true" ]; then flags+=(--draft); fi
+          # shellcheck disable=SC2086
+          gh release create "$TAG" $FILES \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "MiniCheck DeBERTa v3 Large: fine-tuned foundation with head (512 tokens)" \
+            --notes-file ../.github/release-notes/ec915083.md \
+            "${flags[@]}"
+
+      - name: Check what GitHub stored against the local hashes
+        working-directory: foundation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" > /tmp/releases.json
+          bad=0
+          for f in $FILES; do
+            want=$(sha256sum "$f" | cut -d' ' -f1)
+            size=$(stat -c %s "$f")
+            got=$(jq -r --arg t "$TAG" --arg n "$f" '[.[] | select(.tag_name==$t)][0].assets[] | select(.name==$n) | (.digest // "")' /tmp/releases.json)
+            gsize=$(jq -r --arg t "$TAG" --arg n "$f" '[.[] | select(.tag_name==$t)][0].assets[] | select(.name==$n) | .size' /tmp/releases.json)
+            if [ -n "$got" ] && [ "$got" != "sha256:$want" ]; then echo "DIFFERENT HASH: $f ($got)"; bad=1
+            elif [ "$gsize" != "$size" ]; then echo "DIFFERENT SIZE: $f ($gsize, expected $size)"; bad=1
+            else echo "OK  $f"; fi
+          done
+          exit $bad
