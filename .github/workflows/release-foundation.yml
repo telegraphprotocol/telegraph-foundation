@@ -1,27 +1,31 @@
 name: release-foundation
 
-# Creates a GitHub release from files already in one of this repo's folders:
-# foundation/ (the model validators run) or training-base/ (the PyTorch weights adapter trainers need).
+# Puts files from this repo's foundation/ or training-base/ folder on a GitHub release:
+#   - add_to_existing off: creates a NEW release (draft by default; look at it, then press Publish).
+#   - add_to_existing on : adds the files to a release that already exists. Nothing already attached
+#     is replaced or removed, and a file with the same name as an attached one is refused.
 # Run it by hand: Actions tab, "release-foundation", "Run workflow", fill in the form.
 # No personal token is involved: it uses the short-lived token GitHub gives this run.
-#
-# By default the release is a DRAFT. Look at it on the Releases page, then press Publish.
 # The form can choose files that are in the repo; it cannot upload a file from your computer.
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "New release tag (must not exist yet)"
+        description: "Release tag. New release: must not exist yet. Add to existing: must exist"
         required: true
-        default: "minicheck-deberta-v3-large-512-with-ref-v1-training-base"
+        default: "minicheck-deberta-v3-large-512-with-ref-v1"
+      add_to_existing:
+        description: "Add the files to the existing release with this tag, instead of creating a new one"
+        type: boolean
+        default: true
       title:
-        description: "Release title"
-        required: true
-        default: "MiniCheck DeBERTa v3 Large: training base for the fine-tuned foundation (PyTorch weights)"
+        description: "Release title (new release only)"
+        required: false
+        default: ""
       notes_file:
-        description: "Release description: a file name inside .github/release-notes/ (must end in .md)"
-        required: true
+        description: "A file name inside .github/release-notes/ (must end in .md). New release: the description. Add to existing: appended to it once. Empty = leave the description alone"
+        required: false
         default: "training-base.md"
       source_dir:
         description: "Folder the files come from: foundation or training-base"
@@ -33,17 +37,17 @@ on:
       files:
         description: "Files to attach: names from the chosen folder, separated by spaces"
         required: true
-        default: "model.safetensors config.json README.md SHA256SUMS"
+        default: "model.safetensors config.json"
       expect_identity:
-        description: "SHA-256 of foundation.json (the foundation identity). Only for source_dir foundation; leave empty for training-base"
+        description: "SHA-256 of foundation.json (the foundation identity). Only with source_dir foundation; leave empty for training-base"
         required: false
         default: ""
       publish:
-        description: "Publish at once? Leave unticked to create a draft to review first"
+        description: "New release only: publish at once? Leave unticked to create a draft to review first"
         type: boolean
         default: false
       latest:
-        description: "Mark as the repo's latest release?"
+        description: "New release only: mark as the repo's latest release?"
         type: boolean
         default: false
 
@@ -55,6 +59,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag }}
+      ADD: ${{ inputs.add_to_existing }}
       TITLE: ${{ inputs.title }}
       NOTES_FILE: ${{ inputs.notes_file }}
       SRC: ${{ inputs.source_dir }}
@@ -68,23 +73,41 @@ jobs:
         with:
           lfs: true
 
-      - name: Check the form and verify the files before anything is created
+      - name: Check the form and verify the files before anything is changed
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$SRC" == "foundation" || "$SRC" == "training-base" ]] || { echo "source_dir must be foundation or training-base"; exit 1; }
           [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "the tag may only hold letters, digits, dots, dashes, underscores"; exit 1; }
-          [[ -n "$TITLE" ]] || { echo "the title is empty"; exit 1; }
-          [[ "$NOTES_FILE" =~ ^[A-Za-z0-9._-]+\.md$ ]] || { echo "notes_file must be a plain file name ending in .md"; exit 1; }
-          test -s ".github/release-notes/$NOTES_FILE" || { echo "no such notes file: .github/release-notes/$NOTES_FILE"; exit 1; }
+          if [[ "$ADD" != "true" ]]; then
+            [[ -n "$TITLE" ]] || { echo "the title is empty (needed for a new release)"; exit 1; }
+            [[ -n "$NOTES_FILE" ]] || { echo "notes_file is empty (needed for a new release)"; exit 1; }
+          fi
+          if [[ -n "$NOTES_FILE" ]]; then
+            [[ "$NOTES_FILE" =~ ^[A-Za-z0-9._-]+\.md$ ]] || { echo "notes_file must be a plain file name ending in .md"; exit 1; }
+            test -s ".github/release-notes/$NOTES_FILE" || { echo "no such notes file: .github/release-notes/$NOTES_FILE"; exit 1; }
+          fi
           [[ -z "$EXPECT_IDENTITY" || "$EXPECT_IDENTITY" =~ ^[0-9a-f]{64}$ ]] || { echo "expect_identity must be 64 lower-case hex characters, or empty"; exit 1; }
           read -r -a LIST <<< "$FILES"
           [[ ${#LIST[@]} -gt 0 ]] || { echo "no files chosen"; exit 1; }
           declare -A seen=()
-          cd "$SRC"
           for f in "${LIST[@]}"; do
             [[ "$f" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad file name: $f (names only, no folders)"; exit 1; }
             [[ -z "${seen[$f]:-}" ]] || { echo "listed twice: $f"; exit 1; }
             seen[$f]=1
+          done
+          if [[ "$ADD" == "true" ]]; then
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' > /tmp/attached.txt \
+              || { echo "no release with the tag $TAG to add files to"; exit 1; }
+            for f in "${LIST[@]}"; do
+              ! grep -qx "$f" /tmp/attached.txt || { echo "$TAG already has a file named $f: refusing to replace it"; exit 1; }
+            done
+          else
+            ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || { echo "a release with the tag $TAG already exists (tick add_to_existing to add files to it)"; exit 1; }
+          fi
+          cd "$SRC"
+          for f in "${LIST[@]}"; do
             test -s "$f" || { echo "not in $SRC/ (or empty): $f"; exit 1; }
             if head -c 64 "$f" | grep -q "^version https://git-lfs"; then echo "$f is still an LFS pointer, not the real file"; exit 1; fi
           done
@@ -106,22 +129,37 @@ jobs:
           fi
           echo "All chosen files are present and verified."
 
-      - name: Create the release
+      - name: Create the release, or add the files to the existing one
         working-directory: ${{ inputs.source_dir }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          flags=()
-          if [[ "$PUBLISH" != "true" ]]; then flags+=(--draft); fi
-          if [[ "$LATEST" == "true" ]]; then flags+=(--latest); else flags+=(--latest=false); fi
           read -r -a LIST <<< "$FILES"
-          gh release create "$TAG" "${LIST[@]}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "$TITLE" \
-            --notes-file "../.github/release-notes/$NOTES_FILE" \
-            "${flags[@]}"
+          if [[ "$ADD" == "true" ]]; then
+            gh release upload "$TAG" "${LIST[@]}" --repo "$GITHUB_REPOSITORY"
+            if [[ -n "$NOTES_FILE" ]]; then
+              gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body > /tmp/body.md
+              first=$(head -n 1 "../.github/release-notes/$NOTES_FILE")
+              if grep -qxF "$first" /tmp/body.md; then
+                echo "The description already has \"$first\": left as it is."
+              else
+                { cat /tmp/body.md; printf '\n\n'; cat "../.github/release-notes/$NOTES_FILE"; } > /tmp/new-body.md
+                gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file /tmp/new-body.md
+                echo "Added the text of $NOTES_FILE to the description."
+              fi
+            fi
+          else
+            flags=()
+            if [[ "$PUBLISH" != "true" ]]; then flags+=(--draft); fi
+            if [[ "$LATEST" == "true" ]]; then flags+=(--latest); else flags+=(--latest=false); fi
+            gh release create "$TAG" "${LIST[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes-file "../.github/release-notes/$NOTES_FILE" \
+              "${flags[@]}"
+          fi
 
       - name: Check what GitHub stored against the local hashes
         working-directory: ${{ inputs.source_dir }}
@@ -149,5 +187,8 @@ jobs:
             echo "$status  $f"
             echo "| \`$f\` | $size | \`${want:0:16}...\` | $status |" >> "$GITHUB_STEP_SUMMARY"
           done
-          if [[ "$PUBLISH" == "true" ]]; then echo "Published." >> "$GITHUB_STEP_SUMMARY"; else echo "" >> "$GITHUB_STEP_SUMMARY"; echo "This release is a DRAFT: check it on the Releases page, then press Publish." >> "$GITHUB_STEP_SUMMARY"; fi
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$ADD" == "true" ]]; then echo "Files added to the existing release." >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$PUBLISH" == "true" ]]; then echo "Published." >> "$GITHUB_STEP_SUMMARY"
+          else echo "This release is a DRAFT: check it on the Releases page, then press Publish." >> "$GITHUB_STEP_SUMMARY"; fi
           exit $bad
