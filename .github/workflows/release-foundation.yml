@@ -1,7 +1,7 @@
 name: release-foundation
 
-# Creates a GitHub release from files already in one of this repo's folders:
-# foundation/ (the model validators run) or training-base/ (the PyTorch weights adapter trainers need).
+# Creates ONE GitHub release from files already in this repo, taken from the foundation/ folder
+# (the model validators run) and/or the training-base/ folder (the PyTorch weights adapter trainers need).
 # Run it by hand: Actions tab, "release-foundation", "Run workflow", fill in the form.
 # No personal token is involved: it uses the short-lived token GitHub gives this run.
 #
@@ -14,30 +14,23 @@ on:
       tag:
         description: "New release tag (must not exist yet)"
         required: true
-        default: "minicheck-deberta-v3-large-512-with-ref-v1-training-base"
+        default: "minicheck-deberta-v3-large-512-with-ref-v1-with-training-base"
       title:
         description: "Release title"
         required: true
-        default: "MiniCheck DeBERTa v3 Large: training base for the fine-tuned foundation (PyTorch weights)"
+        default: "MiniCheck DeBERTa v3 Large: fine-tuned foundation with head, and its training base (512 tokens)"
       notes_file:
         description: "Release description: a file name inside .github/release-notes/ (must end in .md)"
         required: true
-        default: "training-base.md"
-      source_dir:
-        description: "Folder the files come from: foundation or training-base"
-        type: choice
-        options:
-          - foundation
-          - training-base
-        default: "training-base"
+        default: "foundation-with-training-base.md"
       files:
-        description: "Files to attach: names from the chosen folder, separated by spaces"
+        description: "Files to attach, each as folder/name (folder is foundation or training-base), separated by spaces. File names must differ."
         required: true
-        default: "model.safetensors config.json README.md SHA256SUMS"
+        default: "foundation/foundation.json foundation/foundation.onnx foundation/foundation.onnx.data foundation/foundation_engine.wasm foundation/head.safetensors foundation/tokenizer.json foundation/SHA256SUMS foundation/THIRD_PARTY_NOTICES.md training-base/model.safetensors training-base/config.json training-base/SHA256SUMS.training-base"
       expect_identity:
-        description: "SHA-256 of foundation.json (the foundation identity). Only for source_dir foundation; leave empty for training-base"
+        description: "Required SHA-256 of foundation/foundation.json (the foundation identity). Empty = do not check"
         required: false
-        default: ""
+        default: "ec915083f2861de46875bfafee1a9c93070d81d71a91cb22689a4adb4705b726"
       publish:
         description: "Publish at once? Leave unticked to create a draft to review first"
         type: boolean
@@ -57,7 +50,6 @@ jobs:
       TAG: ${{ inputs.tag }}
       TITLE: ${{ inputs.title }}
       NOTES_FILE: ${{ inputs.notes_file }}
-      SRC: ${{ inputs.source_dir }}
       FILES: ${{ inputs.files }}
       EXPECT_IDENTITY: ${{ inputs.expect_identity }}
       PUBLISH: ${{ inputs.publish }}
@@ -69,45 +61,50 @@ jobs:
           lfs: true
 
       - name: Check the form and verify the files before anything is created
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$SRC" == "foundation" || "$SRC" == "training-base" ]] || { echo "source_dir must be foundation or training-base"; exit 1; }
           [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "the tag may only hold letters, digits, dots, dashes, underscores"; exit 1; }
           [[ -n "$TITLE" ]] || { echo "the title is empty"; exit 1; }
           [[ "$NOTES_FILE" =~ ^[A-Za-z0-9._-]+\.md$ ]] || { echo "notes_file must be a plain file name ending in .md"; exit 1; }
           test -s ".github/release-notes/$NOTES_FILE" || { echo "no such notes file: .github/release-notes/$NOTES_FILE"; exit 1; }
           [[ -z "$EXPECT_IDENTITY" || "$EXPECT_IDENTITY" =~ ^[0-9a-f]{64}$ ]] || { echo "expect_identity must be 64 lower-case hex characters, or empty"; exit 1; }
+          ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || { echo "a release with the tag $TAG already exists"; exit 1; }
           read -r -a LIST <<< "$FILES"
           [[ ${#LIST[@]} -gt 0 ]] || { echo "no files chosen"; exit 1; }
-          declare -A seen=()
-          cd "$SRC"
-          for f in "${LIST[@]}"; do
-            [[ "$f" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad file name: $f (names only, no folders)"; exit 1; }
-            [[ -z "${seen[$f]:-}" ]] || { echo "listed twice: $f"; exit 1; }
-            seen[$f]=1
-            test -s "$f" || { echo "not in $SRC/ (or empty): $f"; exit 1; }
-            if head -c 64 "$f" | grep -q "^version https://git-lfs"; then echo "$f is still an LFS pointer, not the real file"; exit 1; fi
+          declare -A names=() paths=()
+          for p in "${LIST[@]}"; do
+            [[ "$p" =~ ^(foundation|training-base)/[A-Za-z0-9._-]+$ ]] || { echo "bad entry: $p (write folder/name, folder is foundation or training-base)"; exit 1; }
+            n="${p#*/}"
+            [[ -z "${names[$n]:-}" ]] || { echo "two files would have the same name on the release: $n"; exit 1; }
+            names[$n]=1; paths[$p]=1
+            test -s "$p" || { echo "not in the repo (or empty): $p"; exit 1; }
+            if head -c 64 "$p" | grep -q "^version https://git-lfs"; then echo "$p is still an LFS pointer, not the real file"; exit 1; fi
           done
-          # every chosen file that SHA256SUMS lists must match its hash
-          if [[ -s SHA256SUMS ]]; then
-            while read -r hash name; do
-              name="${name#\*}"
-              if [[ -n "${seen[$name]:-}" ]]; then echo "$hash  $name" | sha256sum -c -; fi
-            done < SHA256SUMS
-          fi
-          for f in "${LIST[@]}"; do
-            grep -q "  $f\$" SHA256SUMS 2>/dev/null || echo "note: $f is not listed in SHA256SUMS, so it is only checked for existing"
+          # every chosen file that a checksum file in its own folder lists must match its hash
+          for dir in foundation training-base; do
+            for sums in "$dir"/SHA256SUMS*; do
+              [[ -s "$sums" ]] || continue
+              while read -r hash name; do
+                name="${name#\*}"
+                if [[ -n "${paths[$dir/$name]:-}" ]]; then (cd "$dir" && echo "$hash  $name" | sha256sum -c -); fi
+              done < "$sums"
+            done
+          done
+          for p in "${LIST[@]}"; do
+            dir="${p%%/*}"; n="${p#*/}"
+            grep -sq "  $n\$" "$dir"/SHA256SUMS* || echo "note: $p is not listed in a checksum file, so it is only checked for existing"
           done
           if [[ -n "$EXPECT_IDENTITY" ]]; then
-            test -n "${seen[foundation.json]:-}" || { echo "expect_identity is set but foundation.json is not among the files (leave it empty for training-base)"; exit 1; }
-            got=$(sha256sum foundation.json | cut -d' ' -f1)
+            test -n "${paths[foundation/foundation.json]:-}" || { echo "expect_identity is set but foundation/foundation.json is not among the files"; exit 1; }
+            got=$(sha256sum foundation/foundation.json | cut -d' ' -f1)
             [[ "$got" == "$EXPECT_IDENTITY" ]] || { echo "foundation.json is $got, not the expected $EXPECT_IDENTITY"; exit 1; }
             echo "Foundation identity confirmed: $got"
           fi
           echo "All chosen files are present and verified."
 
       - name: Create the release
-        working-directory: ${{ inputs.source_dir }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -120,11 +117,10 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "$TITLE" \
-            --notes-file "../.github/release-notes/$NOTES_FILE" \
+            --notes-file ".github/release-notes/$NOTES_FILE" \
             "${flags[@]}"
 
       - name: Check what GitHub stored against the local hashes
-        working-directory: ${{ inputs.source_dir }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -138,16 +134,18 @@ jobs:
             echo "| File | Bytes | SHA-256 | On GitHub |"
             echo "|---|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
-          for f in "${LIST[@]}"; do
-            want=$(sha256sum "$f" | cut -d' ' -f1)
-            size=$(stat -c %s "$f")
+          for p in "${LIST[@]}"; do
+            f="${p#*/}"
+            want=$(sha256sum "$p" | cut -d' ' -f1)
+            size=$(stat -c %s "$p")
             got=$(jq -r --arg t "$TAG" --arg n "$f" '[.[] | select(.tag_name==$t)][0].assets[] | select(.name==$n) | (.digest // "")' /tmp/releases.json)
             gsize=$(jq -r --arg t "$TAG" --arg n "$f" '[.[] | select(.tag_name==$t)][0].assets[] | select(.name==$n) | .size' /tmp/releases.json)
             if [[ -n "$got" && "$got" != "sha256:$want" ]]; then status="DIFFERENT HASH"; bad=1
             elif [[ "$gsize" != "$size" ]]; then status="DIFFERENT SIZE"; bad=1
             else status="OK"; fi
-            echo "$status  $f"
+            echo "$status  $p"
             echo "| \`$f\` | $size | \`${want:0:16}...\` | $status |" >> "$GITHUB_STEP_SUMMARY"
           done
-          if [[ "$PUBLISH" == "true" ]]; then echo "Published." >> "$GITHUB_STEP_SUMMARY"; else echo "" >> "$GITHUB_STEP_SUMMARY"; echo "This release is a DRAFT: check it on the Releases page, then press Publish." >> "$GITHUB_STEP_SUMMARY"; fi
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$PUBLISH" == "true" ]]; then echo "Published." >> "$GITHUB_STEP_SUMMARY"; else echo "This release is a DRAFT: check it on the Releases page, then press Publish." >> "$GITHUB_STEP_SUMMARY"; fi
           exit $bad
