@@ -13,7 +13,7 @@ This is a **different model identity** from the [MiniCheck 512 release](../MODEL
 | `foundation.onnx.data` | 1,740,247,040 | `fe6cc0ab8bd5edf2c83537f8578131bddb83376af55c04e84c50ca82c6ad761f` |
 | `head.safetensors` | 8,392 | `23ce7d5588acea643b4bb7f2f2aae0dd5821b1f219ceb4807793d931728c9aff` |
 | `tokenizer.json` | 8,648,917 | `8bfb874b90f3b3ea9481289bf351eef77462f0935f526ea107f53789708cc5d4` |
-| `foundation_engine.wasm` | 16,213,591 | `7927d9c857e575ac21b3f2a7b6d5b2fa0d1af8f2c8dd68ef75078ff56ef9a5e8` |
+| `foundation_engine.wasm` | 16,213,591 | `95436331aebd81ba5db9c21aa77fdf338cafbe270d574dd1299ab98a82f369bf` |
 | `SHA256SUMS`, `THIRD_PARTY_NOTICES.md` | | integrity list and attribution |
 
 The foundation identity is the SHA-256 of `foundation.json`: **`ec915083f2861de46875bfafee1a9c93070d81d71a91cb22689a4adb4705b726`**. It is the node's `FOUNDATION_MODEL_HASH`.
@@ -60,7 +60,7 @@ Put the six files in one folder, the same path on every validator, then:
 | `FOUNDATION_MODEL_PATH` | path to `foundation.json` |
 | `FOUNDATION_MODEL_HASH` | `ec915083f2861de46875bfafee1a9c93070d81d71a91cb22689a4adb4705b726` |
 | `FOUNDATION_MODEL_VERSION` | `minicheck-deberta-v3-large` |
-| `FOUNDATION_ENGINE_WASM_PATH` / `_HASH` | path to `foundation_engine.wasm` / `7927d9c857e575ac21b3f2a7b6d5b2fa0d1af8f2c8dd68ef75078ff56ef9a5e8` |
+| `FOUNDATION_ENGINE_WASM_PATH` / `_HASH` | path to `foundation_engine.wasm` / `95436331aebd81ba5db9c21aa77fdf338cafbe270d574dd1299ab98a82f369bf` |
 | `FOUNDATION_LANES` | `4` (one foundation environment holds about 4 lanes; more can crash the engine) |
 | `TOKENIZER_JSON`, `TOKENIZER_SHA256` | leave unset: the node follows the manifest |
 
